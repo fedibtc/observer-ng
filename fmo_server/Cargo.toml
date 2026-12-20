@@ -20,4 +20,13 @@ tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.18", features = ["env-filter"] }
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = "0.8.0"
+tikv-jemallocator = { version = "0.8.0", features = ["profiling"] }
+
+# Heap profiling, sampling off until `HEAP_PROFILE_BIND` (src/heap_profile.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+backtrace = "0.3"
+libc = "0.2"
+tikv-jemalloc-sys = { version = "0.8.0", features = [
+  "profiling",
+  "unprefixed_malloc_on_supported_platforms",
+] }

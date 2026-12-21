@@ -2419,6 +2419,7 @@ name = "fmo_server"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "backtrace",
  "clap",
  "dotenv",
  "fmo_core",
@@ -2429,6 +2430,8 @@ dependencies = [
  "fmo_module_stability_pool",
  "fmo_module_wallet",
  "fmo_module_walletv2",
+ "libc",
+ "tikv-jemalloc-sys",
  "tikv-jemallocator",
  "tokio",
  "tracing",

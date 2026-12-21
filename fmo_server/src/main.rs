@@ -11,6 +11,22 @@ use tracing_subscriber::EnvFilter;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+/// Built-in jemalloc options. Heap profiling is compiled in but not sampling
+/// until `HEAP_PROFILE_BIND` switches it on ([`heap_profile`]). `MALLOC_CONF`
+/// overrides these per option.
+///
+/// jemalloc reads this symbol by name. On Linux the
+/// `unprefixed_malloc_on_supported_platforms` feature of `tikv-jemalloc-sys`
+/// leaves it without the `_rjem_` prefix.
+#[cfg(target_os = "linux")]
+#[used]
+#[unsafe(export_name = "malloc_conf")]
+static MALLOC_CONF: Option<&std::ffi::c_char> =
+    Some(unsafe { &*c"prof:true,prof_active:false".as_ptr() });
+
+#[cfg(target_os = "linux")]
+mod heap_profile;
+
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 enum Cmd {
@@ -85,6 +101,8 @@ async fn main() -> anyhow::Result<()> {
 
     match Cmd::parse() {
         Cmd::Serve(args) => {
+            #[cfg(target_os = "linux")]
+            heap_profile::spawn_from_env().await;
             tracing::info!("Starting API server on {}", args.bind);
             builder()
                 .run(ServerOpts {

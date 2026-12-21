@@ -1,0 +1,45 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -550,10 +550,15 @@
+             }
+         }
+
+-        self.watchers
+-            .lock()
+-            .expect("poisoned")
+-            .push_back(cx.waker().to_owned());
++        {
++            // Register the waker only once per task. The upstream 0.2 release pushed a new
++            // waker on every pending poll, so a task polling a watcher in a loop (e.g. in a
++            // `select!`) grew this queue without bound until the value changed.
++            let mut watchers = self.watchers.lock().expect("poisoned");
++            if !watchers.iter().any(|w| w.will_wake(cx.waker())) {
++                watchers.push_back(cx.waker().to_owned());
++            }
++        }
+
+         #[cfg(watcher_loom)]
+         loom::thread::yield_now();
+@@ -585,6 +590,22 @@
+     use super::*;
+
+     #[tokio::test]
++    async fn test_repeated_polls_do_not_accumulate_wakers() {
++        let watchable = Watchable::new(0u8);
++        let mut watcher = watchable.watch();
++        tokio::spawn(async move {
++            for _ in 0..1000 {
++                assert!(poll_once(watcher.updated()).await.is_none());
++            }
++        })
++        .await
++        .unwrap();
++        assert_eq!(watchable.shared.watchers.lock().unwrap().len(), 1);
++        watchable.set(1).unwrap();
++        assert_eq!(watchable.shared.watchers.lock().unwrap().len(), 0);
++    }
++
++    #[tokio::test]
+     async fn test_watcher() {
+         let cancel = CancellationToken::new();
+         let watchable = Watchable::new(17);

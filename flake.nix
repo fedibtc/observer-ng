@@ -65,6 +65,16 @@
                 pname = "fmo_server";
                 version = "0.1.0";
                 src = rustSrc;
+                # iroh 0.90 pins n0-watcher 0.2, which queues a new waker on every pending
+                # poll; iroh's magicsock actor polls in a loop, so the queue (and memory)
+                # grows without bound. Fixed upstream in n0-watcher 1.0.
+                cargoVendorDir = craneLib'.vendorCargoDeps {
+                  src = rustSrc;
+                  overrideVendorCargoPackage = p: drv:
+                    if p.name == "n0-watcher" && p.version == "0.2.0"
+                    then drv.overrideAttrs (_: { patches = [ ./patches/n0-watcher-waker-dedup.patch ]; })
+                    else drv;
+                };
                 cargoExtraArgs = "--package=fmo_server";
                 RUSTFLAGS = "--cfg tokio_unstable";
               });

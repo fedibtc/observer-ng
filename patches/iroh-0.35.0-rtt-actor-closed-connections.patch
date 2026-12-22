@@ -1,0 +1,51 @@
+--- a/src/endpoint/rtt_actor.rs
++++ b/src/endpoint/rtt_actor.rs
+@@ -5,6 +5,7 @@
+ use iroh_base::NodeId;
+ use n0_future::{
+     task::{self, AbortOnDropHandle},
++    time::{self, Duration, Instant, Interval},
+     MergeUnbounded, Stream, StreamExt,
+ };
+ use tokio::sync::mpsc;
+@@ -74,7 +75,16 @@
+     /// This an indiciator of whether this connection was direct before.
+     /// This helps establish metrics on number of connections that became direct.
+     was_direct_before: bool,
++    /// Ticks to check whether the connection is still alive.
++    ///
++    /// `stream` belongs to the remote node, not to this connection, so it does not end when
++    /// the connection closes. Without this check every closed connection would stay in the
++    /// actor, and its weak handle would keep the connection's allocation around.
++    liveness: Interval,
+ }
++
++/// How often to check whether a connection is still alive.
++const LIVENESS_INTERVAL: Duration = Duration::from_secs(10);
+
+ struct ConnectionEvent {
+     became_direct: bool,
+@@ -111,7 +121,14 @@
+                 Poll::Ready(Some(ConnectionEvent { became_direct }))
+             }
+             Poll::Ready(None) => Poll::Ready(None),
+-            Poll::Pending => Poll::Pending,
++            Poll::Pending => {
++                while self.liveness.poll_tick(cx).is_ready() {
++                    if !self.connection.is_alive() {
++                        return Poll::Ready(None);
++                    }
++                }
++                Poll::Pending
++            }
+         }
+     }
+ }
+@@ -165,6 +182,7 @@
+             connection,
+             node_id,
+             was_direct_before: false,
++            liveness: time::interval_at(Instant::now() + LIVENESS_INTERVAL, LIVENESS_INTERVAL),
+         });
+         self.metrics.connection_handshake_success.inc();
+     }

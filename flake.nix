@@ -70,10 +70,17 @@
                 # grows without bound. Fixed upstream in n0-watcher 1.0.
                 cargoVendorDir = craneLib'.vendorCargoDeps {
                   src = rustSrc;
+                  # Both iroh versions fedimint links also keep state for every closed
+                  # connection (about 14 KB each) until the endpoint is dropped.
                   overrideVendorCargoPackage = p: drv:
-                    if p.name == "n0-watcher" && p.version == "0.2.0"
-                    then drv.overrideAttrs (_: { patches = [ ./patches/n0-watcher-waker-dedup.patch ]; })
-                    else drv;
+                    let
+                      patches = {
+                        "n0-watcher-0.2.0" = [ ./patches/n0-watcher-waker-dedup.patch ];
+                        "iroh-0.35.0" = [ ./patches/iroh-0.35.0-rtt-actor-closed-connections.patch ];
+                        "iroh-0.90.0" = [ ./patches/iroh-0.90.0-rtt-actor-closed-connections.patch ];
+                      }."${p.name}-${p.version}" or [ ];
+                    in
+                    if patches == [ ] then drv else drv.overrideAttrs (_: { inherit patches; });
                 };
                 cargoExtraArgs = "--package=fmo_server";
                 RUSTFLAGS = "--cfg tokio_unstable";

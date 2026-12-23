@@ -11,10 +11,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use deadpool_postgres::Pool;
-use fedimint_api_client::api::DynGlobalApi;
+use fedimint_api_client::api::{DynGlobalApi, FederationApiExt};
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::encoding::Encodable;
-use fedimint_core::module::ApiVersion;
+use fedimint_core::endpoint_constants::SESSION_STATUS_ENDPOINT;
+use fedimint_core::module::registry::ModuleDecoderRegistry;
+use fedimint_core::module::{ApiRequestErased, SerdeModuleEncoding};
 use fedimint_core::session_outcome::{AcceptedItem, SessionStatus};
 use tokio::sync::watch;
 use tracing::warn;
@@ -49,6 +51,27 @@ fn live_poll_interval() -> Duration {
     Duration::from_secs(secs)
 }
 
+/// Fetches one session's status by consensus of the guardians (the V1
+/// endpoint, which needs no signature check).
+///
+/// Not `IGlobalFederationApi::get_session_status`: that keeps the last 512
+/// decoded sessions of every federation in memory. The live loop reads each
+/// completed session once, so the cache would only cost memory: tens of MiB
+/// and more for a federation with large sessions.
+async fn fetch_session_status(
+    api: &DynGlobalApi,
+    session_index: u64,
+    decoders: &ModuleDecoderRegistry,
+) -> anyhow::Result<SessionStatus> {
+    Ok(api
+        .request_current_consensus::<SerdeModuleEncoding<SessionStatus>>(
+            SESSION_STATUS_ENDPOINT.to_string(),
+            ApiRequestErased::new(session_index),
+        )
+        .await?
+        .try_into_inner(decoders)?)
+}
+
 /// Live-polls a single session (`session_index`) until it completes, calling
 /// [`live_process`] on each newly observed batch of items and
 /// [`finalize_live_session`] once the session signs.
@@ -78,13 +101,7 @@ pub async fn run_live(
     let mut next_item_index = 0usize;
 
     loop {
-        // V1 (core_api_version below the V2 threshold, no broadcast keys):
-        // routes to the plain SESSION_STATUS_ENDPOINT consensus request, no
-        // signature verification needed for the live/pending path.
-        match api
-            .get_session_status(session_index, &decoders, ApiVersion::new(0, 0), None)
-            .await
-        {
+        match fetch_session_status(api, session_index, &decoders).await {
             Ok(SessionStatus::Initial) => {
                 tokio::time::sleep(live_poll_interval()).await;
             }

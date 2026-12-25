@@ -2,8 +2,8 @@
 """Merge-queue CI entrypoint for this repository.
 
 Runs, on the checked-out commit (the exact tree the queue is about to
-promote), what the GitHub CI workflow builds: the server (whose Nix build
-runs its tests) and the React frontend, plus a rustfmt check.
+promote): the server (whose Nix build runs its tests) and the React frontend,
+the checks of the git pre-commit hook, and Clippy.
 
 Usage:
   python3 .config/mergeq/ci.py
@@ -23,7 +23,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 STEPS = (
     ("server", ["nix", "build", "-L", "--no-link", ".#fmo_server"]),
     ("frontend", ["nix", "build", "-L", "--no-link", ".#fmo_frontend_react_default"]),
-    ("rustfmt", ["nix", "develop", "-c", "cargo", "fmt", "--all", "--check"]),
+    # The same check that the git pre-commit hook does.
+    ("lint", ["nix", "develop", "--ignore-environment", ".#lint", "--command", "./misc/git-hooks/pre-commit"]),
+    ("clippy", ["nix", "develop", "-c", "just", "clippy"]),
 )
 
 

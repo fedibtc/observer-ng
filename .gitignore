@@ -5,3 +5,4 @@ fedimint_observer.db
 .direnv
 .pg_dev
 /db_backups
+/out

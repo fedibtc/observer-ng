@@ -8,5 +8,5 @@ cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 out=out/release
 rm -rf "$out"
 mkdir -p "$out"
-nix build -L .#ci.fmo_server_image --out-link "$out/docker-archive"
+nix build -L .#fmo_server_image --out-link "$out/docker-archive"
 build-oci-archive "$out/image.tar" "amd64=$out/docker-archive"

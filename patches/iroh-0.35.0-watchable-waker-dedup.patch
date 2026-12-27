@@ -1,0 +1,47 @@
+--- a/src/watchable.rs
++++ b/src/watchable.rs
+@@ -327,10 +327,15 @@ impl<T: Clone> Shared<T> {
+             }
+         }
+
+-        self.watchers
+-            .lock()
+-            .expect("poisoned")
+-            .push_back(cx.waker().to_owned());
++        {
++            // Register the waker only once per task. A task that polls again without a change,
++            // such as the RTT actor on its liveness ticks, would otherwise grow this queue
++            // without bound until the value changes.
++            let mut watchers = self.watchers.lock().expect("poisoned");
++            if !watchers.iter().any(|w| w.will_wake(cx.waker())) {
++                watchers.push_back(cx.waker().to_owned());
++            }
++        }
+
+         #[cfg(iroh_loom)]
+         loom::thread::yield_now();
+@@ -361,6 +366,24 @@ mod tests {
+
+     use super::*;
+
++    #[tokio::test]
++    async fn test_repeated_polls_do_not_accumulate_wakers() {
++        let watchable = Watchable::new(0u8);
++        let mut watcher = watchable.watch();
++        tokio::spawn(async move {
++            for _ in 0..1000 {
++                assert!(n0_future::future::poll_once(watcher.updated())
++                    .await
++                    .is_none());
++            }
++        })
++        .await
++        .unwrap();
++        assert_eq!(watchable.shared.watchers.lock().unwrap().len(), 1);
++        watchable.set(1).unwrap();
++        assert_eq!(watchable.shared.watchers.lock().unwrap().len(), 0);
++    }
++
+     #[tokio::test]
+     async fn test_watcher() {
+         let cancel = CancellationToken::new();

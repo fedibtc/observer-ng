@@ -76,7 +76,10 @@
                     let
                       patches = {
                         "n0-watcher-0.2.0" = [ ./patches/n0-watcher-waker-dedup.patch ];
-                        "iroh-0.35.0" = [ ./patches/iroh-0.35.0-rtt-actor-closed-connections.patch ];
+                        "iroh-0.35.0" = [
+                          ./patches/iroh-0.35.0-rtt-actor-closed-connections.patch
+                          ./patches/iroh-0.35.0-watchable-waker-dedup.patch
+                        ];
                         "iroh-0.90.0" = [ ./patches/iroh-0.90.0-rtt-actor-closed-connections.patch ];
                       }."${p.name}-${p.version}" or [ ];
                     in

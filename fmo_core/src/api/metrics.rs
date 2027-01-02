@@ -99,23 +99,22 @@ impl FederationObserver {
             return Ok(String::new());
         }
 
-        // The guardians sign one on-chain transaction per deposit or
-        // withdrawal. It is missing when the block explorer doesn't know it
-        // 2 hours later: too few guardians signed it, or nobody broadcast it.
+        // A transaction is missing when the resolver still can't find it on the
+        // block explorer 2 hours after the first guardian signed it: too few
+        // guardians signed, nobody broadcast it, or the explorer doesn't answer.
         // After 7 days it no longer counts, so an old one can't hide a new one.
         let row = conn
             .query_one(
                 "SELECT (SELECT count(*) FROM fmo_walletv2.receives),
                         (SELECT count(*) FROM fmo_walletv2.sends),
                         (SELECT count(*)
-                         FROM (SELECT federation_id, min(session_index) AS session_index
+                         FROM (SELECT min(COALESCE(ci.synced_at, st.estimated_session_timestamp)) AS first_signed
                                FROM fmo_walletv2.wallet_utxos
-                               GROUP BY federation_id, txid
-                               HAVING bool_and(utxo_value_msat IS NULL)) unseen
-                         WHERE (SELECT max(timestamp)
-                                FROM session_time_votes v
-                                WHERE v.federation_id = unseen.federation_id
-                                  AND v.session_index = unseen.session_index)
+                               LEFT JOIN consensus_items ci USING (federation_id, session_index, item_index)
+                               LEFT JOIN session_times st USING (federation_id, session_index)
+                               WHERE utxo_value_msat IS NULL
+                               GROUP BY federation_id, txid) unresolved
+                         WHERE first_signed
                                BETWEEN (now() AT TIME ZONE 'utc') - INTERVAL '7 days'
                                    AND (now() AT TIME ZONE 'utc') - INTERVAL '2 hours')",
                 &[],
@@ -130,7 +129,7 @@ impl FederationObserver {
              # TYPE observer_onchain_payments_total counter\n\
              observer_onchain_payments_total{{direction=\"deposit\"}} {deposits}\n\
              observer_onchain_payments_total{{direction=\"withdrawal\"}} {withdrawals}\n\
-             # HELP observer_onchain_transactions_missing Walletv2 transactions of the last 7 days that the block explorer did not know 2 hours after the guardians began to sign them.\n\
+             # HELP observer_onchain_transactions_missing Walletv2 transactions that guardians began to sign 2 hours to 7 days ago and that the observer can't find on the block explorer.\n\
              # TYPE observer_onchain_transactions_missing gauge\n\
              observer_onchain_transactions_missing {missing}\n"
         ))

@@ -371,8 +371,8 @@ async fn walletv2_latest_utxo_ranks_by_first_appearance() {
     assert_eq!(row.get::<_, String>("address"), "bc1new");
 }
 
-/// `/metrics` counts a transaction as missing when the explorer still doesn't
-/// know it 2 hours after its first signature, and forgets it after 7 days.
+/// `/metrics` counts a transaction as missing when it is still not found on the
+/// explorer 2 hours after its first signature, and forgets it after 7 days.
 #[tokio::test]
 async fn metrics_count_transactions_the_explorer_does_not_know() {
     let _guard = DB_LOCK.lock().await;
@@ -412,19 +412,31 @@ async fn metrics_count_transactions_the_explorer_does_not_know() {
         .await
         .unwrap();
         conn.execute(
-            "INSERT INTO session_time_votes
-             VALUES ($1, $2, 'lnv2', 0, now() AT TIME ZONE 'utc' - make_interval(hours => $3))",
+            "INSERT INTO session_times
+             VALUES ($1, $2, now() AT TIME ZONE 'utc' - make_interval(hours => $3))",
             &[&fed, &session, &hours_ago],
         )
         .await
         .unwrap();
     }
+    // The federation stopped in this session, before any vote on the time.
+    conn.execute("INSERT INTO sessions VALUES ($1, 4, ''::bytea)", &[&fed])
+        .await
+        .unwrap();
+    conn.execute(
+        "INSERT INTO consensus_items (federation_id, session_index, item_index, peer_id, kind, synced_at)
+         VALUES ($1, 4, 5, 0, 'walletv2', now() AT TIME ZONE 'utc' - INTERVAL '5 hours')",
+        &[&fed],
+    )
+    .await
+    .unwrap();
     for (id, session, value) in [
         (1u8, 1i32, None),      // missing, but too long ago
         (2, 2, None),           // missing
         (2, 3, None),           // the same one, signed again
         (3, 2, Some(1_000i64)), // known to the explorer
         (4, 3, None),           // too new to tell
+        (5, 4, None),           // missing, in the session without a vote
     ] {
         conn.execute(
             "INSERT INTO fmo_walletv2.wallet_utxos
@@ -443,7 +455,7 @@ async fn metrics_count_transactions_the_explorer_does_not_know() {
         [
             r#"observer_onchain_payments_total{direction="deposit"} 0"#,
             r#"observer_onchain_payments_total{direction="withdrawal"} 0"#,
-            "observer_onchain_transactions_missing 1",
+            "observer_onchain_transactions_missing 2",
         ]
     );
 }

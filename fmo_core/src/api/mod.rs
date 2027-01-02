@@ -4,6 +4,7 @@ pub mod config;
 pub mod consensus;
 pub mod federations;
 pub mod live;
+mod metrics;
 pub mod sessions;
 mod sql_fragments;
 mod time_estimate;
@@ -60,6 +61,7 @@ pub fn build_router(observer: FederationObserver, compat_routes: &[(String, Stri
 
     let mut router = Router::new()
         .route("/health", get(|| async { "Server is up and running!" }))
+        .route("/metrics", get(metrics::get_metrics))
         .nest("/config", config::get_config_routes())
         .nest("/admin", admin_sql::get_admin_routes())
         // Public discovery doc (no auth); documents the authed /admin/query.

@@ -10,6 +10,8 @@ use fedimint_lnv2_common::{
     OutgoingWitness,
 };
 use fmo_core::module::{CiMeta, ItemMeta, ObserverModule, ProcessCtx};
+use fmo_core::observer::FederationObserver;
+use fmo_core::registry::ModuleRegistry;
 use fmo_core::test_util::{insert_federation, minimal_config, reset_db, test_pool, test_services};
 use fmo_module_lnv2::status::recompute_contract_status;
 use fmo_module_lnv2::LnV2Observer;
@@ -314,4 +316,67 @@ async fn lnv2_status_transitions() {
     insert_input(&pool, &fed, &trefund, "outgoing", "refund", &tr).await;
     recompute(&pool, &fed, &tr).await;
     assert_eq!(status_of(&pool, &fed, &cr).await, "refunded");
+}
+
+/// `/metrics` counts payments across federations, has every series from the
+/// start, and says nothing at all when the module is not installed.
+#[tokio::test]
+async fn metrics_count_payments_by_direction_and_outcome() {
+    let _guard = DB_LOCK.lock().await;
+    let Some(pool) = test_pool() else {
+        eprintln!("skipping: FMO_TEST_DATABASE unset");
+        return;
+    };
+    reset_lnv2(&pool).await;
+    let (config, federation_id) = minimal_config();
+    insert_federation(&pool, &config, federation_id).await;
+    let fed = federation_id.consensus_encode_to_vec();
+
+    let observer = FederationObserver::new_without_tasks(
+        &std::env::var("FMO_TEST_DATABASE").unwrap(),
+        "admin",
+        "http://unused.invalid",
+        ModuleRegistry::new(vec![]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(observer.lightning_metrics().await.unwrap(), "");
+
+    fmo_core::db::migrations::setup_module_schema(
+        &pool,
+        "lnv2",
+        LnV2Observer.version(),
+        LnV2Observer.migrations(),
+    )
+    .await
+    .unwrap();
+    let conn = pool.get().await.unwrap();
+    for (id, kind, status) in [
+        (1u8, "outgoing", "succeeded"),
+        (2, "outgoing", "succeeded"),
+        (3, "outgoing", "refunded"),
+        (4, "outgoing", "pending"),
+        (5, "incoming", "succeeded"),
+    ] {
+        conn.execute(
+            "INSERT INTO fmo_lnv2.contracts VALUES ($1, $2, $3, 1000, $2, 0, $4)",
+            &[&fed, &vec![id; 32], &kind, &status],
+        )
+        .await
+        .unwrap();
+    }
+
+    let metrics = observer.lightning_metrics().await.unwrap();
+    let samples: Vec<&str> = metrics.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        samples,
+        [
+            r#"observer_lightning_payments_total{direction="receive",outcome="failure"} 0"#,
+            r#"observer_lightning_payments_total{direction="receive",outcome="success"} 1"#,
+            r#"observer_lightning_payments_total{direction="send",outcome="failure"} 1"#,
+            r#"observer_lightning_payments_total{direction="send",outcome="success"} 2"#,
+            r#"observer_lightning_payments_open{direction="receive"} 0"#,
+            r#"observer_lightning_payments_open{direction="send"} 1"#,
+        ]
+    );
 }

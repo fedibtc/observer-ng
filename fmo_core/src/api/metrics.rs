@@ -31,17 +31,26 @@ impl FederationObserver {
             return Ok(String::new());
         }
 
-        // The cross join makes every series exist from the start, at 0.
-        // Otherwise the first failure would create its series, and
-        // Prometheus' increase() would miss it.
+        // The list makes every series exist from the start, at 0. Otherwise the
+        // first failure would create its series, and Prometheus' increase()
+        // would miss it.
+        //
+        // A receive ends with one and the same kind of input, whether the
+        // receiver claims it or the gateway takes it back because the invoice
+        // was made wrong. Hence "ended" and not "success".
         let rows = conn
             .query(
-                "SELECT d.direction, s.status, count(c.contract_id)
-                 FROM (VALUES ('send', 'outgoing'), ('receive', 'incoming')) d (direction, type)
-                 CROSS JOIN (VALUES ('succeeded'), ('refunded'), ('pending')) s (status)
-                 LEFT JOIN fmo_lnv2.contracts c ON c.type = d.type AND c.status = s.status
-                 GROUP BY d.direction, s.status
-                 ORDER BY d.direction, s.status",
+                "SELECT s.direction, s.outcome, count(c.contract_id)
+                 FROM (VALUES
+                     (1, 'send', 'success', 'outgoing', 'succeeded'),
+                     (2, 'send', 'failure', 'outgoing', 'refunded'),
+                     (3, 'receive', 'ended', 'incoming', 'succeeded'),
+                     (4, 'send', 'open', 'outgoing', 'pending'),
+                     (5, 'receive', 'open', 'incoming', 'pending')
+                 ) s (position, direction, outcome, type, status)
+                 LEFT JOIN fmo_lnv2.contracts c ON c.type = s.type AND c.status = s.status
+                 GROUP BY s.position, s.direction, s.outcome
+                 ORDER BY s.position",
                 &[],
             )
             .await?;
@@ -50,30 +59,26 @@ impl FederationObserver {
         let mut open = String::new();
         for row in rows {
             let direction: &str = row.get(0);
-            let status: &str = row.get(1);
+            let outcome: &str = row.get(1);
             let count: i64 = row.get(2);
-            let outcome = match status {
-                "succeeded" => "success",
-                "refunded" => "failure",
-                _ => {
-                    writeln!(
-                        open,
-                        "observer_lightning_payments_open{{direction=\"{direction}\"}} {count}"
-                    )?;
-                    continue;
-                }
-            };
-            writeln!(
-                totals,
-                "observer_lightning_payments_total{{direction=\"{direction}\",outcome=\"{outcome}\"}} {count}"
-            )?;
+            if outcome == "open" {
+                writeln!(
+                    open,
+                    "observer_lightning_payments_open{{direction=\"{direction}\"}} {count}"
+                )?;
+            } else {
+                writeln!(
+                    totals,
+                    "observer_lightning_payments_total{{direction=\"{direction}\",outcome=\"{outcome}\"}} {count}"
+                )?;
+            }
         }
 
         Ok(format!(
-            "# HELP observer_lightning_payments_total LNv2 payments that ended: claimed (success) or refunded (failure).\n\
+            "# HELP observer_lightning_payments_total LNv2 payments that ended. Sends: paid (success) or refunded (failure).\n\
              # TYPE observer_lightning_payments_total counter\n\
              {totals}\
-             # HELP observer_lightning_payments_open LNv2 payments that were funded and not yet claimed or refunded.\n\
+             # HELP observer_lightning_payments_open LNv2 payments that were funded and have not ended.\n\
              # TYPE observer_lightning_payments_open gauge\n\
              {open}"
         ))

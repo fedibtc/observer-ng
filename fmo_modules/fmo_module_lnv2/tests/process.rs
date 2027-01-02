@@ -371,12 +371,11 @@ async fn metrics_count_payments_by_direction_and_outcome() {
     assert_eq!(
         samples,
         [
-            r#"observer_lightning_payments_total{direction="receive",outcome="failure"} 0"#,
-            r#"observer_lightning_payments_total{direction="receive",outcome="success"} 1"#,
-            r#"observer_lightning_payments_total{direction="send",outcome="failure"} 1"#,
             r#"observer_lightning_payments_total{direction="send",outcome="success"} 2"#,
-            r#"observer_lightning_payments_open{direction="receive"} 0"#,
+            r#"observer_lightning_payments_total{direction="send",outcome="failure"} 1"#,
+            r#"observer_lightning_payments_total{direction="receive",outcome="ended"} 1"#,
             r#"observer_lightning_payments_open{direction="send"} 1"#,
+            r#"observer_lightning_payments_open{direction="receive"} 0"#,
         ]
     );
 }

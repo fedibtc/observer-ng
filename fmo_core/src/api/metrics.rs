@@ -109,10 +109,14 @@ impl FederationObserver {
                         (SELECT count(*) FROM fmo_walletv2.sends),
                         (SELECT count(*)
                          FROM (SELECT min(COALESCE(ci.synced_at, st.estimated_session_timestamp)) AS first_signed
-                               FROM fmo_walletv2.wallet_utxos
+                               FROM fmo_walletv2.wallet_utxos u
                                LEFT JOIN consensus_items ci USING (federation_id, session_index, item_index)
                                LEFT JOIN session_times st USING (federation_id, session_index)
                                WHERE utxo_value_msat IS NULL
+                                 AND NOT EXISTS (SELECT 1 FROM fmo_walletv2.wallet_utxos known
+                                                 WHERE known.federation_id = u.federation_id
+                                                   AND known.txid = u.txid
+                                                   AND known.utxo_value_msat IS NOT NULL)
                                GROUP BY federation_id, txid) unresolved
                          WHERE first_signed
                                BETWEEN (now() AT TIME ZONE 'utc') - INTERVAL '7 days'

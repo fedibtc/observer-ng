@@ -435,8 +435,10 @@ async fn metrics_count_transactions_the_explorer_does_not_know() {
         (2, 2, None),           // missing
         (2, 3, None),           // the same one, signed again
         (3, 2, Some(1_000i64)), // known to the explorer
-        (4, 3, None),           // too new to tell
-        (5, 4, None),           // missing, in the session without a vote
+        (6, 1, Some(1_000i64)), // known, and signed again before the next lookup
+        (6, 2, None),
+        (4, 3, None), // too new to tell
+        (5, 4, None), // missing, in the session without a vote
     ] {
         conn.execute(
             "INSERT INTO fmo_walletv2.wallet_utxos

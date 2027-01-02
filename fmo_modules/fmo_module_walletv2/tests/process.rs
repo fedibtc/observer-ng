@@ -7,6 +7,8 @@ use fedimint_walletv2_common::{
     StandardScript, WalletConsensusItem, WalletInput, WalletInputV0, WalletOutput, WalletOutputV0,
 };
 use fmo_core::module::{CiMeta, ItemMeta, ObserverModule, ProcessCtx};
+use fmo_core::observer::FederationObserver;
+use fmo_core::registry::ModuleRegistry;
 use fmo_core::test_util::{insert_federation, minimal_config, reset_db, test_pool, test_services};
 use fmo_module_walletv2::WalletV2Observer;
 
@@ -367,4 +369,81 @@ async fn walletv2_latest_utxo_ranks_by_first_appearance() {
     assert_eq!(bitcoin::Txid::from_slice(&txid_bytes).unwrap(), new_txid);
     assert_eq!(row.get::<_, i64>("utxo_value_msat"), 80_000_000);
     assert_eq!(row.get::<_, String>("address"), "bc1new");
+}
+
+/// `/metrics` counts a transaction as missing when the explorer still doesn't
+/// know it 2 hours after its first signature, and forgets it after 7 days.
+#[tokio::test]
+async fn metrics_count_transactions_the_explorer_does_not_know() {
+    let _guard = DB_LOCK.lock().await;
+    let Some(pool) = test_pool() else {
+        eprintln!("skipping: FMO_TEST_DATABASE unset");
+        return;
+    };
+    reset_all(&pool).await;
+    let (config, federation_id) = minimal_config();
+    insert_federation(&pool, &config, federation_id).await;
+    let fed = federation_id.consensus_encode_to_vec();
+
+    let observer = FederationObserver::new_without_tasks(
+        &std::env::var("FMO_TEST_DATABASE").unwrap(),
+        "admin",
+        "http://unused.invalid",
+        ModuleRegistry::new(vec![]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(observer.onchain_metrics().await.unwrap(), "");
+
+    fmo_core::db::migrations::setup_module_schema(
+        &pool,
+        "walletv2",
+        WalletV2Observer.version(),
+        WalletV2Observer.migrations(),
+    )
+    .await
+    .unwrap();
+    let conn = pool.get().await.unwrap();
+    for (session, hours_ago) in [(1i32, 200i32), (2, 5), (3, 1)] {
+        conn.execute(
+            "INSERT INTO sessions VALUES ($1, $2, ''::bytea)",
+            &[&fed, &session],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_time_votes
+             VALUES ($1, $2, 'lnv2', 0, now() AT TIME ZONE 'utc' - make_interval(hours => $3))",
+            &[&fed, &session, &hours_ago],
+        )
+        .await
+        .unwrap();
+    }
+    for (id, session, value) in [
+        (1u8, 1i32, None),      // missing, but too long ago
+        (2, 2, None),           // missing
+        (2, 3, None),           // the same one, signed again
+        (3, 2, Some(1_000i64)), // known to the explorer
+        (4, 3, None),           // too new to tell
+    ] {
+        conn.execute(
+            "INSERT INTO fmo_walletv2.wallet_utxos
+                 (federation_id, session_index, item_index, txid, utxo_value_msat)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&fed, &session, &i32::from(id), &vec![id; 32], &value],
+        )
+        .await
+        .unwrap();
+    }
+
+    let metrics = observer.onchain_metrics().await.unwrap();
+    let samples: Vec<&str> = metrics.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        samples,
+        [
+            r#"observer_onchain_payments_total{direction="deposit"} 0"#,
+            r#"observer_onchain_payments_total{direction="withdrawal"} 0"#,
+            "observer_onchain_transactions_missing 1",
+        ]
+    );
 }
